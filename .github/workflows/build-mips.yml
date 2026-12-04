@@ -1,33 +1,53 @@
-name: Build NocturnalOS LVGL MIPS32
+name: Inspect NocturnalRTOS Phobos APIs
+
 on:
   push:
+    branches: [ master, main ]
   workflow_dispatch:
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  inspect:
+    runs-on: ubuntu-24.04
     steps:
       - name: Install Repo Tool
         run: |
-          sudo mkdir -p /usr/local/bin
-          sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
-          sudo chmod +x /usr/local/bin/repo
-      - name: Configure Git Identity
-        run: |
-          git config --global user.name "GitHub Actions Bot"
-          git config --global user.email "actions@github.com"
+          mkdir -p ~/.bin
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o ~/.bin/repo
+          chmod a+rx ~/.bin/repo
+          echo "$HOME/.bin" >> $GITHUB_PATH
+
       - name: Repo Init and Sync
         run: |
-          mkdir -p NocturnalRTOS && cd NocturnalRTOS
-          repo init -u https://github.com/Data-Frog-Central/NocturnalRTOS-Manifest -b unstable
-          repo sync -c --no-clone-bundle --optimized-fetch --prune -j$(nproc)
-      - name: Inspect apps-phobos & Compile NocturnalRTOS
+          git config --global user.name "Builder"
+          git config --global user.email "builder@example.com"
+          mkdir -p nocturnal && cd nocturnal
+          repo init -u https://github.com/Data-Frog-Central/NocturnalRTOS-Manifest -b unstable --depth=1
+          repo sync -c --no-tags -j8
+
+      - name: Dump Phobos & LCD Sources
         run: |
-          cd NocturnalRTOS
-          ls -la components/applications/apps-phobos/source || true
-          ./scripts/ci.sh
-      - name: Upload NocturnalRTOS Build
+          cd nocturnal
+          {
+            echo "=== configs/phobos-all_defconfig ==="
+            cat configs/phobos-all_defconfig 2>/dev/null || true
+            echo "=== LCD drivers ==="
+            ls -la components/kernel/source/drivers/lcd/display/ 2>/dev/null || true
+            echo "=== apps-phobos Makefile.src.rtos ==="
+            cat components/applications/apps-phobos/source/Makefile.src.rtos 2>/dev/null || true
+            echo "=== apps-phobos main.rtos.c ==="
+            cat components/applications/apps-phobos/source/main.rtos.c 2>/dev/null || true
+            echo "=== apps-phobos drivers/sf2000_gfx.c ==="
+            cat components/applications/apps-phobos/source/drivers/sf2000_gfx.c 2>/dev/null || true
+            echo "=== apps-phobos phobos/fb_drawing.c ==="
+            cat components/applications/apps-phobos/source/phobos/fb_drawing.c 2>/dev/null || true
+            echo "=== apps-phobos phobos/hotkeys.c ==="
+            cat components/applications/apps-phobos/source/phobos/hotkeys.c 2>/dev/null || true
+            echo "=== apps-phobos phobos/file_functions.c ==="
+            head -n 120 components/applications/apps-phobos/source/phobos/file_functions.c 2>/dev/null || true
+          } > ../phobos-sources.txt
+
+      - name: Upload Sources
         uses: actions/upload-artifact@v4
         with:
-          name: NocturnalRTOS-build
-          path: NocturnalRTOS/nightly.zip
+          name: phobos-sources
+          path: phobos-sources.txt
