@@ -5,13 +5,29 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Inspect NocturnalRTOS build config
+      - name: Install Repo Tool
         run: |
-          git clone --depth 1 https://github.com/Data-Frog-Central/NocturnalRTOS.git sdk
-          echo "=== Readme.md ===" && cat sdk/Readme.md
-          echo "=== Makefile ===" && cat sdk/Makefile
-          echo "=== Workflows ===" && head -n 120 sdk/.github/workflows/* 2>/dev/null || true
-          echo "=== Configs ===" && ls -la sdk/configs
+          sudo mkdir -p /usr/local/bin
+          sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
+          sudo chmod +x /usr/local/bin/repo
+      - name: Configure Git Identity
+        run: |
+          git config --global user.name "GitHub Actions Bot"
+          git config --global user.email "actions@github.com"
+      - name: Repo Init and Sync
+        run: |
+          mkdir -p NocturnalRTOS && cd NocturnalRTOS
+          repo init -u https://github.com/Data-Frog-Central/NocturnalRTOS-Manifest -b unstable
+          repo sync -c --no-clone-bundle --optimized-fetch --prune -j$(nproc)
+      - name: Inspect apps-phobos & Compile NocturnalRTOS
+        run: |
+          cd NocturnalRTOS
+          ls -la components/applications/apps-phobos/source || true
+          ./scripts/ci.sh
+      - name: Upload NocturnalRTOS Build
+        uses: actions/upload-artifact@v4
+        with:
+          name: NocturnalRTOS-build
+          path: NocturnalRTOS/nightly.zip
