@@ -15,9 +15,9 @@ jobs:
       - name: Compile check MIPS32 object files
         run: |
           mkdir -p build
-          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 -msoft-float \
+          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 \
             -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/desktop_os.c -o build/desktop_os.o
-          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 -msoft-float \
+          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 \
             -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/main.c -o build/main.o
-          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 -msoft-float \
+          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 \
             -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/platform_nocturnal.c -o build/platform_nocturnal.o
