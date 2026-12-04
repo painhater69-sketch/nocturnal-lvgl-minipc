@@ -15,9 +15,19 @@ jobs:
       - name: Compile check MIPS32 object files
         run: |
           mkdir -p build
-          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 \
-            -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/desktop_os.c -o build/desktop_os.o
-          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 \
-            -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/main.c -o build/main.o
-          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 \
-            -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/platform_nocturnal.c -o build/platform_nocturnal.o
+          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/desktop_os.c -o build/desktop_os.o
+          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/main.c -o build/main.o
+          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/platform_nocturnal.c -o build/platform_nocturnal.o
+      - name: Inspect NocturnalRTOS & Manifest
+        run: |
+          git clone --depth 1 https://github.com/Data-Frog-Central/NocturnalRTOS.git sdk
+          git clone --depth 1 https://github.com/Data-Frog-Central/NocturnalRTOS-Manifest.git manifest
+          echo "=== NocturnalRTOS files ===" && ls -la sdk
+          echo "=== NocturnalRTOS README ===" && head -n 80 sdk/README* 2>/dev/null || true
+          echo "=== Manifest files ===" && ls -la manifest && cat manifest/*.xml 2>/dev/null || true
+          echo "=== Manifest README ===" && head -n 80 manifest/README* 2>/dev/null || true
+      - name: Upload build objects
+        uses: actions/upload-artifact@v4
+        with:
+          name: nocturnal-lvgl-objs
+          path: build/*.o
