@@ -1,7 +1,3 @@
-/**
- * main.c — Точка входа NocturnalOS LVGL Mini-PC (320x240 RGB565)
- * Переключение SELECT: режим KEYPAD (навигация) <-> режим POINTER (курсор мыши).
- */
 #include "lvgl.h"
 #include "platform_hal.h"
 #include "desktop_os.h"
@@ -18,6 +14,9 @@ static uint32_t s_prev_btns = 0;
 
 static void disp_flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *color_p) {
     hal_fb_flush(area->x1, area->y1, area->x2, area->y2, (const uint16_t *)color_p);
+    if (lv_disp_flush_is_last(drv)) {
+        hal_fb_present();
+    }
     lv_disp_flush_ready(drv);
 }
 
@@ -58,7 +57,7 @@ static void pointer_read_cb(lv_indev_drv_t *drv, lv_indev_data_t *data) {
     data->state = (b & HAL_BTN_A) ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-int main(void) {
+void minipc_os_main(void) {
     hal_init();
     lv_init();
 
@@ -108,6 +107,9 @@ int main(void) {
         uint32_t pressed = btns & ~s_prev_btns;
         s_prev_btns = btns;
 
+        if ((btns & (HAL_BTN_L | HAL_BTN_R | HAL_BTN_SELECT)) == (HAL_BTN_L | HAL_BTN_R | HAL_BTN_SELECT)) {
+            break;
+        }
         if (pressed & HAL_BTN_SELECT) {
             s_pointer_mode = !s_pointer_mode;
             if (s_pointer_mode) lv_obj_clear_flag(s_cursor_obj, LV_OBJ_FLAG_HIDDEN);
@@ -130,5 +132,11 @@ int main(void) {
         (void)loop_limit;
 #endif
     }
+}
+
+#ifndef TARGET_NOCTURNAL_RTOS
+int main(void) {
+    minipc_os_main();
     return 0;
 }
+#endif

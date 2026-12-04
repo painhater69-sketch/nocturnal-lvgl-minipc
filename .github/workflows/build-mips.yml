@@ -1,4 +1,4 @@
-name: Inspect NocturnalRTOS Phobos APIs
+name: Build NocturnalOS LVGL Mini-PC (.asd)
 
 on:
   push:
@@ -6,15 +6,16 @@ on:
   workflow_dispatch:
 
 jobs:
-  inspect:
+  build:
     runs-on: ubuntu-24.04
     steps:
-      - name: Install Repo Tool
+      - uses: actions/checkout@v4
+
+      - name: Install Build Dependencies
         run: |
-          mkdir -p ~/.bin
-          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o ~/.bin/repo
-          chmod a+rx ~/.bin/repo
-          echo "$HOME/.bin" >> $GITHUB_PATH
+          sudo apt-get update
+          sudo apt-get install -y genromfs python3-pip repo
+          pip3 install --break-system-packages fdt
 
       - name: Repo Init and Sync
         run: |
@@ -24,30 +25,57 @@ jobs:
           repo init -u https://github.com/Data-Frog-Central/NocturnalRTOS-Manifest -b unstable --depth=1
           repo sync -c --no-tags -j8
 
-      - name: Dump Phobos & LCD Sources
+      - name: Integrate LVGL Mini-PC into apps-phobos
+        run: |
+          PHOBOS_SRC="nocturnal/components/applications/apps-phobos/source"
+          mkdir -p "$PHOBOS_SRC/minipc/lvgl"
+          cp src/main.c src/desktop_os.c src/desktop_os.h src/lv_conf.h src/platform_hal.h src/platform_nocturnal.c "$PHOBOS_SRC/minipc/"
+          cp -r nocturnal/components/liblvgl/source/lvgl/src "$PHOBOS_SRC/minipc/lvgl/"
+          cp nocturnal/components/liblvgl/source/lvgl/lvgl.h "$PHOBOS_SRC/minipc/lvgl/"
+
+          JP_HDR=$(find nocturnal -name "nocturnal_joypad.h" | head -n1)
+          echo "=== nocturnal_joypad.h ==="
+          cat "$JP_HDR"
+          POLL_FN=$(grep -oE '[a-zA-Z0-9_]*poll[a-zA-Z0-9_]*\s*\(\s*(void)?\s*\)' "$JP_HDR" | head -n1 | sed 's/(.*//; s/[[:space:]]//g')
+          echo "Detected joypad poll fn: $POLL_FN"
+
+          python3 - <<PY
+          import pathlib, re
+
+          phobos_src = pathlib.Path("$PHOBOS_SRC")
+          mk = phobos_src / "Makefile.src.rtos"
+          mk_txt = mk.read_text()
+          poll_def = "-DNOCTURNAL_JOYPAD_POLL=${POLL_FN}()" if "${POLL_FN}" else ""
+          add_mk = f"""
+          # --- LVGL Mini-PC Integration ---
+          cflags-y += -DTARGET_NOCTURNAL_RTOS -DLV_CONF_INCLUDE_SIMPLE -I$(PROJECTOR_DIR)/minipc -I$(PROJECTOR_DIR)/minipc/lvgl {poll_def}
+          MINIPC_CSRCS := $(wildcard $(PROJECTOR_DIR)/minipc/*.c) $(shell find $(PROJECTOR_DIR)/minipc/lvgl/src -name '*.c')
+          MINIPC_OBJS := $(patsubst $(PROJECTOR_DIR)/%,%,$(MINIPC_CSRCS:.c=.o))
+          phobos-y += $(MINIPC_OBJS)
+          """
+          mk_txt = mk_txt.replace("obj-y += phobos.o", add_mk + "\nobj-y += phobos.o")
+          mk.write_text(mk_txt)
+
+          main_c = phobos_src / "main.rtos.c"
+          m_txt = main_c.read_text()
+          m_txt = m_txt.replace("extern void frontend_config_load(void);", "extern void frontend_config_load(void);\nextern void minipc_os_main(void);")
+          m_txt = re.sub(
+              r"while\s*\(1\)\s*\{[^}]*run_emulator[^}]*\}",
+              "minipc_os_main();",
+              m_txt,
+              flags=re.DOTALL
+          )
+          main_c.write_text(m_txt)
+          PY
+
+      - name: Compile NocturnalRTOS
         run: |
           cd nocturnal
-          {
-            echo "=== configs/phobos-all_defconfig ==="
-            cat configs/phobos-all_defconfig 2>/dev/null || true
-            echo "=== LCD drivers ==="
-            ls -la components/kernel/source/drivers/lcd/display/ 2>/dev/null || true
-            echo "=== apps-phobos Makefile.src.rtos ==="
-            cat components/applications/apps-phobos/source/Makefile.src.rtos 2>/dev/null || true
-            echo "=== apps-phobos main.rtos.c ==="
-            cat components/applications/apps-phobos/source/main.rtos.c 2>/dev/null || true
-            echo "=== apps-phobos drivers/sf2000_gfx.c ==="
-            cat components/applications/apps-phobos/source/drivers/sf2000_gfx.c 2>/dev/null || true
-            echo "=== apps-phobos phobos/fb_drawing.c ==="
-            cat components/applications/apps-phobos/source/phobos/fb_drawing.c 2>/dev/null || true
-            echo "=== apps-phobos phobos/hotkeys.c ==="
-            cat components/applications/apps-phobos/source/phobos/hotkeys.c 2>/dev/null || true
-            echo "=== apps-phobos phobos/file_functions.c ==="
-            head -n 120 components/applications/apps-phobos/source/phobos/file_functions.c 2>/dev/null || true
-          } > ../phobos-sources.txt
+          chmod +x scripts/ci.sh
+          ./scripts/ci.sh
 
-      - name: Upload Sources
+      - name: Upload Final Firmware (.asd)
         uses: actions/upload-artifact@v4
         with:
-          name: phobos-sources
-          path: phobos-sources.txt
+          name: NocturnalOS-MiniPC-Final
+          path: nocturnal/nightly.zip
