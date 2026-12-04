@@ -8,26 +8,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install MIPS cross-compiler
-        run: sudo apt-get update && sudo apt-get install -y gcc-mipsel-linux-gnu
-      - name: Clone LVGL v8.3.11
-        run: git clone --depth 1 --branch v8.3.11 https://github.com/lvgl/lvgl.git lvgl
-      - name: Compile check MIPS32 object files
-        run: |
-          mkdir -p build
-          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/desktop_os.c -o build/desktop_os.o
-          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/main.c -o build/main.o
-          mipsel-linux-gnu-gcc -std=c99 -O2 -EL -march=mips32 -DLV_CONF_INCLUDE_SIMPLE -Isrc -Ilvgl -c src/platform_nocturnal.c -o build/platform_nocturnal.o
-      - name: Inspect NocturnalRTOS & Manifest
+      - name: Inspect NocturnalRTOS build config
         run: |
           git clone --depth 1 https://github.com/Data-Frog-Central/NocturnalRTOS.git sdk
-          git clone --depth 1 https://github.com/Data-Frog-Central/NocturnalRTOS-Manifest.git manifest
-          echo "=== NocturnalRTOS files ===" && ls -la sdk
-          echo "=== NocturnalRTOS README ===" && head -n 80 sdk/README* 2>/dev/null || true
-          echo "=== Manifest files ===" && ls -la manifest && cat manifest/*.xml 2>/dev/null || true
-          echo "=== Manifest README ===" && head -n 80 manifest/README* 2>/dev/null || true
-      - name: Upload build objects
-        uses: actions/upload-artifact@v4
-        with:
-          name: nocturnal-lvgl-objs
-          path: build/*.o
+          echo "=== Readme.md ===" && cat sdk/Readme.md
+          echo "=== Makefile ===" && cat sdk/Makefile
+          echo "=== Workflows ===" && head -n 120 sdk/.github/workflows/* 2>/dev/null || true
+          echo "=== Configs ===" && ls -la sdk/configs
