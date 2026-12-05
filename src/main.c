@@ -62,6 +62,9 @@ void minipc_os_main(void) {
 #ifdef TARGET_NOCTURNAL_RTOS
     hal_fs_write_text("/minipc_boot.txt", "step1: lv_init\n", 15);
 #endif
+#ifdef TARGET_NOCTURNAL_RTOS
+    hal_fs_write_text("/minipc_boot.txt", "step1: lv_init\n", 15);
+#endif
     lv_init();
 
     lv_disp_draw_buf_init(&s_draw_buf, s_buf1, s_buf2, SCREEN_W * 40);
@@ -96,6 +99,9 @@ void minipc_os_main(void) {
     lv_indev_set_cursor(ptr_indev, s_cursor_obj);
 
     desktop_os_init(grp);
+#ifdef TARGET_NOCTURNAL_RTOS
+    hal_fs_write_text("/minipc_boot.txt", "step2: desktop_ready\n", 21);
+#endif
 #ifdef TARGET_NOCTURNAL_RTOS
     hal_fs_write_text("/minipc_boot.txt", "step2: desktop_ready\n", 21);
 #endif
