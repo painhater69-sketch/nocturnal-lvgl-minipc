@@ -62,7 +62,7 @@ jobs:
               "\n# --- LVGL Mini-PC Integration ---\n"
               f"cflags-y += -DTARGET_NOCTURNAL_RTOS -DLV_CONF_INCLUDE_SIMPLE "
               f"-I$(PROJECTOR_DIR)/phobos/minipc -I$(PROJECTOR_DIR)/phobos/minipc/lvgl {poll_def}\n"
-              "phobos-y += " + " \\\n  ".join(objs) + "\n"
+              "phobos-y += " + " \\\n  ".join(objs) + "\nphobos-y := $(sort $(phobos-y))\n"
           )
           mk_txt = mk_txt.replace("obj-y += phobos.o", add_mk + "\nobj-y += phobos.o")
           mk.write_text(mk_txt)
