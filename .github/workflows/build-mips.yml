@@ -37,10 +37,7 @@ jobs:
           rm -rf "$MINIPC_DIR/lvgl_tmp"
 
           JP_HDR=$(find nocturnal -name "nocturnal_joypad.h" | head -n1)
-          echo "=== nocturnal_joypad.h ==="
-          cat "$JP_HDR"
           POLL_FN=$(grep -oE '[a-zA-Z0-9_]*poll[a-zA-Z0-9_]*\s*\(\s*(void)?\s*\)' "$JP_HDR" | head -n1 | sed 's/(.*//; s/[[:space:]]//g' || true)
-          echo "Detected joypad poll fn: $POLL_FN"
 
           PHOBOS_SRC="$PHOBOS_SRC" POLL_FN="$POLL_FN" python3 - <<'PY'
           import os, pathlib, re
@@ -62,7 +59,8 @@ jobs:
               "\n# --- LVGL Mini-PC Integration ---\n"
               f"cflags-y += -DTARGET_NOCTURNAL_RTOS -DLV_CONF_INCLUDE_SIMPLE "
               f"-I$(PROJECTOR_DIR)/phobos/minipc -I$(PROJECTOR_DIR)/phobos/minipc/lvgl {poll_def}\n"
-              "phobos-y += " + " \\\n  ".join(objs) + "\nphobos-y := $(sort $(phobos-y))\n"
+              "phobos-y += " + " \\\n  ".join(objs) + "\n"
+              "phobos-y := $(sort $(phobos-y))\n"
           )
           mk_txt = mk_txt.replace("obj-y += phobos.o", add_mk + "\nobj-y += phobos.o")
           mk.write_text(mk_txt)
@@ -72,6 +70,10 @@ jobs:
           m_txt = m_txt.replace(
               "extern void frontend_config_load(void);",
               "extern void frontend_config_load(void);\nextern void minipc_os_main(void);"
+          )
+          m_txt = m_txt.replace(
+              "xSemaphoreTake(xLoadingInitSemaphore, portMAX_DELAY);",
+              "/* bypass xLoadingInitSemaphore */"
           )
           m_txt = re.sub(
               r"while\s*\(1\)\s*\{[^}]*run_emulator[^}]*\}",

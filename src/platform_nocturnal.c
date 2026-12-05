@@ -114,6 +114,7 @@ void hal_log(const char *fmt, ...) {
 static const char *resolve_path(const char *path) {
 #ifdef TARGET_NOCTURNAL_RTOS
     if (!path || strcmp(path, "/") == 0) return SDCARD_DIRECTORY;
+    if (strcmp(path, "/minipc_boot.txt") == 0) return SDCARD_DIRECTORY "/minipc_boot.txt";
     return path;
 #else
     return (path && *path) ? path : ".";
