@@ -28,37 +28,49 @@ jobs:
       - name: Integrate LVGL Mini-PC into apps-phobos
         run: |
           PHOBOS_SRC="nocturnal/components/applications/apps-phobos/source"
-          mkdir -p "$PHOBOS_SRC/minipc/lvgl"
-          cp src/main.c src/desktop_os.c src/desktop_os.h src/lv_conf.h src/platform_hal.h src/platform_nocturnal.c "$PHOBOS_SRC/minipc/"
-          cp -r nocturnal/components/liblvgl/source/lvgl/src "$PHOBOS_SRC/minipc/lvgl/"
-          cp nocturnal/components/liblvgl/source/lvgl/lvgl.h "$PHOBOS_SRC/minipc/lvgl/"
+          MINIPC_DIR="$PHOBOS_SRC/phobos/minipc"
+          mkdir -p "$MINIPC_DIR/lvgl"
+          cp src/main.c src/desktop_os.c src/desktop_os.h src/lv_conf.h src/platform_hal.h src/platform_nocturnal.c "$MINIPC_DIR/"
+          cp -r nocturnal/components/liblvgl/source/lvgl/src "$MINIPC_DIR/lvgl/"
+          cp nocturnal/components/liblvgl/source/lvgl/lvgl.h "$MINIPC_DIR/lvgl/"
 
           JP_HDR=$(find nocturnal -name "nocturnal_joypad.h" | head -n1)
           echo "=== nocturnal_joypad.h ==="
           cat "$JP_HDR"
-          POLL_FN=$(grep -oE '[a-zA-Z0-9_]*poll[a-zA-Z0-9_]*\s*\(\s*(void)?\s*\)' "$JP_HDR" | head -n1 | sed 's/(.*//; s/[[:space:]]//g')
+          POLL_FN=$(grep -oE '[a-zA-Z0-9_]*poll[a-zA-Z0-9_]*\s*\(\s*(void)?\s*\)' "$JP_HDR" | head -n1 | sed 's/(.*//; s/[[:space:]]//g' || true)
           echo "Detected joypad poll fn: $POLL_FN"
 
-          python3 - <<PY
-          import pathlib, re
+          PHOBOS_SRC="$PHOBOS_SRC" POLL_FN="$POLL_FN" python3 - <<'PY'
+          import os, pathlib, re
 
-          phobos_src = pathlib.Path("$PHOBOS_SRC")
+          phobos_src = pathlib.Path(os.environ["PHOBOS_SRC"])
+          poll_fn = os.environ.get("POLL_FN", "").strip()
+          minipc_dir = phobos_src / "phobos" / "minipc"
+
+          c_files = sorted(minipc_dir.rglob("*.c"))
+          objs = [
+              "phobos/minipc/" + p.relative_to(minipc_dir).with_suffix(".o").as_posix()
+              for p in c_files
+          ]
+
           mk = phobos_src / "Makefile.src.rtos"
           mk_txt = mk.read_text()
-          poll_def = "-DNOCTURNAL_JOYPAD_POLL=${POLL_FN}()" if "${POLL_FN}" else ""
-          add_mk = f"""
-          # --- LVGL Mini-PC Integration ---
-          cflags-y += -DTARGET_NOCTURNAL_RTOS -DLV_CONF_INCLUDE_SIMPLE -I$(PROJECTOR_DIR)/minipc -I$(PROJECTOR_DIR)/minipc/lvgl {poll_def}
-          MINIPC_CSRCS := $(wildcard $(PROJECTOR_DIR)/minipc/*.c) $(shell find $(PROJECTOR_DIR)/minipc/lvgl/src -name '*.c')
-          MINIPC_OBJS := $(patsubst $(PROJECTOR_DIR)/%,%,$(MINIPC_CSRCS:.c=.o))
-          phobos-y += $(MINIPC_OBJS)
-          """
+          poll_def = f"-DNOCTURNAL_JOYPAD_POLL={poll_fn}" if poll_fn else ""
+          add_mk = (
+              "\n# --- LVGL Mini-PC Integration ---\n"
+              f"cflags-y += -DTARGET_NOCTURNAL_RTOS -DLV_CONF_INCLUDE_SIMPLE "
+              f"-I$(PROJECTOR_DIR)/phobos/minipc -I$(PROJECTOR_DIR)/phobos/minipc/lvgl {poll_def}\n"
+              "phobos-y += " + " \\\n  ".join(objs) + "\n"
+          )
           mk_txt = mk_txt.replace("obj-y += phobos.o", add_mk + "\nobj-y += phobos.o")
           mk.write_text(mk_txt)
 
           main_c = phobos_src / "main.rtos.c"
           m_txt = main_c.read_text()
-          m_txt = m_txt.replace("extern void frontend_config_load(void);", "extern void frontend_config_load(void);\nextern void minipc_os_main(void);")
+          m_txt = m_txt.replace(
+              "extern void frontend_config_load(void);",
+              "extern void frontend_config_load(void);\nextern void minipc_os_main(void);"
+          )
           m_txt = re.sub(
               r"while\s*\(1\)\s*\{[^}]*run_emulator[^}]*\}",
               "minipc_os_main();",

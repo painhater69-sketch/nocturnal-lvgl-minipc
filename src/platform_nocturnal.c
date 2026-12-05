@@ -14,8 +14,13 @@
 #include <helix/nocturnal_paths.h>
 #include "../drivers/sf2000_gfx.h"
 
-#ifndef NOCTURNAL_JOYPAD_POLL
-#define NOCTURNAL_JOYPAD_POLL() ((void)0)
+#ifdef NOCTURNAL_JOYPAD_POLL
+#define CALL_JOYPAD_POLL() NOCTURNAL_JOYPAD_POLL()
+#else
+#define CALL_JOYPAD_POLL() ((void)0)
+#endif
+#if 0
+#endif
 #endif
 
 static uint16_t s_canvas_fb[SCREEN_W * SCREEN_H] __attribute__((aligned(32)));
@@ -52,7 +57,7 @@ void hal_fb_present(void) {
 
 uint32_t hal_read_buttons(void) {
 #ifdef TARGET_NOCTURNAL_RTOS
-    NOCTURNAL_JOYPAD_POLL();
+    CALL_JOYPAD_POLL();
     uint16_t s = joypad_btn_state;
     uint32_t out = 0;
     if (s & (1U << RETRO_DEVICE_ID_JOYPAD_UP))     out |= HAL_BTN_UP;
