@@ -12,7 +12,7 @@
 #include <libretro.h>
 #include <nocturnal_joypad.h>
 #include <helix/nocturnal_paths.h>
-#include "../drivers/sf2000_gfx.h"
+#include "../../drivers/sf2000_gfx.h"
 
 #ifdef NOCTURNAL_JOYPAD_POLL
 #define CALL_JOYPAD_POLL() NOCTURNAL_JOYPAD_POLL()
