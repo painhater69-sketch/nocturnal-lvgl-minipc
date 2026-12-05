@@ -31,8 +31,7 @@ jobs:
           MINIPC_DIR="$PHOBOS_SRC/phobos/minipc"
           mkdir -p "$MINIPC_DIR/lvgl"
           cp src/main.c src/desktop_os.c src/desktop_os.h src/lv_conf.h src/platform_hal.h src/platform_nocturnal.c "$MINIPC_DIR/"
-          cp -r nocturnal/components/liblvgl/source/lvgl/src "$MINIPC_DIR/lvgl/"
-          cp nocturnal/components/liblvgl/source/lvgl/lvgl.h "$MINIPC_DIR/lvgl/"
+          git clone --depth 1 --branch v8.3.11 https://github.com/lvgl/lvgl.git "$MINIPC_DIR/lvgl_tmp" && mv "$MINIPC_DIR/lvgl_tmp/src" "$MINIPC_DIR/lvgl/" && mv "$MINIPC_DIR/lvgl_tmp/lvgl.h" "$MINIPC_DIR/lvgl/" && rm -rf "$MINIPC_DIR/lvgl_tmp"
 
           JP_HDR=$(find nocturnal -name "nocturnal_joypad.h" | head -n1)
           echo "=== nocturnal_joypad.h ==="
