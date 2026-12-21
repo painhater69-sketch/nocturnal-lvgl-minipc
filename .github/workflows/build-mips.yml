@@ -75,15 +75,19 @@ jobs:
                   1,
               )
 
-          assert "frontend_video_init();" in m_txt, "frontend_video_init not found"
-          assert "show_loading_screen(" in m_txt, "show_loading_screen not found"
+          # Пропускаем init_xlog, fake_rtc_init, frontend_config_load и сразу рисуем S0
+          m_txt = m_txt.replace(
+              "init_xlog(LOG_PATH, !fileuart, fileuart);",
+              'show_loading_screen(true, false, 0xFFFF, 0xF800, "S0: BYPASSED INIT"); vTaskDelay(pdMS_TO_TICKS(1500));',
+              1,
+          )
+          m_txt = m_txt.replace("fake_rtc_init();", "/* skip fake_rtc_init */", 1)
+          m_txt = m_txt.replace("frontend_config_load();", "/* skip frontend_config_load */", 1)
 
-          # Экранные маркеры прямо через родной show_loading_screen
           m_txt = m_txt.replace(
               "frontend_video_init();",
-              'show_loading_screen(true, false, 0xFFFF, 0xF800, "S1: BEFORE VIDEO INIT"); vTaskDelay(pdMS_TO_TICKS(1500));\n'
-              '    frontend_video_init();\n'
-              '    show_loading_screen(true, false, 0xFFFF, 0x07E0, "S2: AFTER VIDEO INIT"); vTaskDelay(pdMS_TO_TICKS(1500));',
+              'frontend_video_init();\n'
+              '    show_loading_screen(true, false, 0xFFFF, 0x07E0, "S1: AFTER VIDEO INIT"); vTaskDelay(pdMS_TO_TICKS(1500));',
               1,
           )
 
@@ -92,7 +96,7 @@ jobs:
           m_txt = m_txt.replace("create_dir(SCREENSHOTS_DIRECTORY);", "/* skip create_dir */")
           m_txt = m_txt.replace(
               "xSemaphoreTake(xLoadingInitSemaphore, portMAX_DELAY);",
-              'show_loading_screen(true, false, 0xFFFF, 0x001F, "S3: ENTERING MINIPC"); vTaskDelay(pdMS_TO_TICKS(1500));',
+              'show_loading_screen(true, false, 0xFFFF, 0x001F, "S2: ENTERING MINIPC"); vTaskDelay(pdMS_TO_TICKS(1500));',
               1,
           )
 
@@ -113,9 +117,10 @@ jobs:
                   m_txt = m_txt[:start] + "minipc_os_main();" + m_txt[end:]
                   break
 
+          assert "S0: BYPASSED INIT" in m_txt, "S0 not injected!"
           assert "minipc_os_main();" in m_txt, "minipc_os_main(); missing!"
           main_c.write_text(m_txt)
-          print("SUCCESS: on-screen S1/S2/S3 beacons injected!")
+          print("SUCCESS: bypassed init_xlog/rtc/config + S0/S1/S2 beacons!")
           PY
 
       - name: Compile NocturnalRTOS
