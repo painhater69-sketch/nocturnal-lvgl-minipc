@@ -7,6 +7,7 @@
 #ifdef TARGET_NOCTURNAL_RTOS
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <libretro.h>
@@ -14,13 +15,50 @@
 #include <helix/nocturnal_paths.h>
 #include "../../drivers/sf2000_gfx.h"
 
+extern bool backlight_init(uint8_t pwm_level);
+
 #ifdef NOCTURNAL_JOYPAD_POLL
 #define CALL_JOYPAD_POLL() NOCTURNAL_JOYPAD_POLL()
 #else
-#define CALL_JOYPAD_POLL() ((void)0)
+#define CALL_JOYPAD_POLL() frontend_input_poll_cb()
 #endif
 
 static uint16_t s_canvas_fb[SCREEN_W * SCREEN_H] __attribute__((aligned(32)));
+
+static const char *s_sd_candidates[] = {
+    SDCARD_DIRECTORY,
+    "/media/mmcblk0p1",
+    "/media/mmcblk0p2",
+    "/media/mmcblk0",
+};
+
+static const char *detect_sd_root(void) {
+    for (size_t i = 0; i < sizeof(s_sd_candidates) / sizeof(s_sd_candidates[0]); i++) {
+        DIR *d = opendir(s_sd_candidates[i]);
+        if (d) {
+            closedir(d);
+            return s_sd_candidates[i];
+        }
+    }
+    return SDCARD_DIRECTORY;
+}
+
+void minipc_boot_log(const char *msg) {
+    if (!msg) return;
+    for (size_t i = 0; i < sizeof(s_sd_candidates) / sizeof(s_sd_candidates[0]); i++) {
+        char full[128];
+        snprintf(full, sizeof(full), "%s/minipc_boot.txt", s_sd_candidates[i]);
+        FILE *f = fopen(full, "a");
+        if (f) {
+            fputs(msg, f);
+            fputc('\n', f);
+            fflush(f);
+            fsync(fileno(f));
+            fclose(f);
+            return;
+        }
+    }
+}
 
 static void dbg_fill_and_blit(uint16_t rgb565) {
     for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
@@ -28,18 +66,31 @@ static void dbg_fill_and_blit(uint16_t rgb565) {
     }
     blit_to_screen(s_canvas_fb, SCREEN_W, SCREEN_H, SCREEN_W * sizeof(uint16_t), false, SCALE_STRETCH, false);
 }
+#else
+void minipc_boot_log(const char *msg) {
+    (void)msg;
+}
 #endif
 
 void hal_init(void) {
 #ifdef TARGET_NOCTURNAL_RTOS
-    /* Цветовой маяк ДО LVGL: RED -> GREEN -> BLUE */
+    minipc_boot_log("step2: hal_init enter");
+
+    /* Ensure backlight is enabled even if Phobos.opt is missing */
+    backlight_init(100);
+
+    /* Initialize GB300 shift-register keypad pins (CLK=L26, D0=L27, D1=L25) */
+    joypad_init("GB300");
+
+    /* Color beacon BEFORE LVGL: RED -> GREEN -> BLUE */
     dbg_fill_and_blit(0xF800);
-    vTaskDelay(pdMS_TO_TICKS(1500));
+    vTaskDelay(pdMS_TO_TICKS(800));
 
     dbg_fill_and_blit(0x07E0);
-    vTaskDelay(pdMS_TO_TICKS(1500));
+    vTaskDelay(pdMS_TO_TICKS(800));
 
     dbg_fill_and_blit(0x001F);
+    vTaskDelay(pdMS_TO_TICKS(800));
 #endif
 }
 
@@ -125,19 +176,27 @@ void hal_log(const char *fmt, ...) {
     va_end(ap);
 }
 
-static const char *resolve_path(const char *path) {
+static const char *resolve_path(const char *path, char *buf, size_t buf_sz) {
 #ifdef TARGET_NOCTURNAL_RTOS
-    if (!path || strcmp(path, "/") == 0) return SDCARD_DIRECTORY;
-    if (strcmp(path, "/minipc_boot.txt") == 0) return SDCARD_DIRECTORY "/minipc_boot.txt";
+    const char *root = detect_sd_root();
+    if (!path || strcmp(path, "/") == 0) return root;
+    if (strncmp(path, "/media/", 7) == 0) return path;
+    if (path[0] == '/') {
+        snprintf(buf, buf_sz, "%s%s", root, path);
+        return buf;
+    }
     return path;
 #else
+    (void)buf;
+    (void)buf_sz;
     return (path && *path) ? path : ".";
 #endif
 }
 
 int hal_fs_list(const char *path, hal_dir_entry_t *out, int max_items) {
 #ifdef TARGET_NOCTURNAL_RTOS
-    const char *base = resolve_path(path);
+    char resolved[256];
+    const char *base = resolve_path(path, resolved, sizeof(resolved));
     DIR *d = opendir(base);
     if (!d) return -1;
     struct dirent *ent;
@@ -174,7 +233,8 @@ int hal_fs_list(const char *path, hal_dir_entry_t *out, int max_items) {
 
 int hal_fs_read_text(const char *path, char *buf, int max_len) {
     if (!path || !buf || max_len <= 1) return -1;
-    FILE *f = fopen(resolve_path(path), "rb");
+    char resolved[256];
+    FILE *f = fopen(resolve_path(path, resolved, sizeof(resolved)), "rb");
     if (!f) return -1;
     size_t n = fread(buf, 1, (size_t)(max_len - 1), f);
     buf[n] = '\0';
@@ -184,9 +244,14 @@ int hal_fs_read_text(const char *path, char *buf, int max_len) {
 
 int hal_fs_write_text(const char *path, const char *buf, int len) {
     if (!path || !buf || len < 0) return -1;
-    FILE *f = fopen(resolve_path(path), "wb");
+    char resolved[256];
+    FILE *f = fopen(resolve_path(path, resolved, sizeof(resolved)), "wb");
     if (!f) return -1;
     size_t n = fwrite(buf, 1, (size_t)len, f);
+    fflush(f);
+#ifdef TARGET_NOCTURNAL_RTOS
+    fsync(fileno(f));
+#endif
     fclose(f);
     return (n == (size_t)len) ? 0 : -1;
 }

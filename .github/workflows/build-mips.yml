@@ -8,14 +8,55 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Build Dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq genromfs python3-pip repo
+          sudo apt-get install -y -qq genromfs python3-pip repo curl tar zip
           pip3 install --break-system-packages fdt
+
+      - name: Cache Buildroot Downloads (zlib)
+        uses: actions/cache@v4
+        with:
+          path: dl-cache
+          key: nocturnal-dl-zlib-1.2.11-v1
+
+      - name: Cache MIPS Toolchain
+        uses: actions/cache@v4
+        with:
+          path: /opt/frog-toolchain
+          key: frog-toolchain-v1.3.2-gcc16.2.0-v1
+
+      - name: Prefetch and Verify zlib-1.2.11
+        run: |
+          ZLIB_TAR="dl-cache/zlib/zlib-1.2.11.tar.gz"
+          mkdir -p dl-cache/zlib
+          if [ -s "$ZLIB_TAR" ] && tar -tzf "$ZLIB_TAR" >/dev/null 2>&1; then
+            echo "Using cached $ZLIB_TAR"
+          else
+            rm -f "$ZLIB_TAR"
+            for url in \
+              "https://github.com/madler/zlib/archive/refs/tags/v1.2.11.tar.gz" \
+              "https://zlib.net/fossils/zlib-1.2.11.tar.gz" \
+              "http://zlib.net/fossils/zlib-1.2.11.tar.gz"; do
+              echo "Downloading $url ..."
+              if curl -fSL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 15 --max-time 120 -o "$ZLIB_TAR.tmp" "$url"; then
+                if tar -tzf "$ZLIB_TAR.tmp" >/dev/null 2>&1; then
+                  mv "$ZLIB_TAR.tmp" "$ZLIB_TAR"
+                  echo "Verified $ZLIB_TAR ($(stat -c%s "$ZLIB_TAR") bytes)"
+                  break
+                else
+                  echo "WARNING: $url did not return a valid tar.gz (probably HTML), trying next mirror..."
+                fi
+              fi
+              rm -f "$ZLIB_TAR.tmp"
+            done
+          fi
+          test -s "$ZLIB_TAR" && tar -tzf "$ZLIB_TAR" >/dev/null
 
       - name: Repo Init and Sync
         run: |
@@ -25,7 +66,7 @@ jobs:
           repo init -u https://github.com/Data-Frog-Central/NocturnalRTOS-Manifest -b unstable --depth=1
           repo sync -c --no-tags -j8
 
-      - name: Integrate LVGL Mini-PC into apps-phobos
+      - name: Integrate LVGL Mini-PC and Patch Boot/Build Fixes
         run: |
           PHOBOS_SRC="nocturnal/components/applications/apps-phobos/source"
           MINIPC_DIR="$PHOBOS_SRC/phobos/minipc"
@@ -36,12 +77,45 @@ jobs:
           mv "$MINIPC_DIR/lvgl_tmp/lvgl.h" "$MINIPC_DIR/lvgl/"
           rm -rf "$MINIPC_DIR/lvgl_tmp"
 
+          # Seed download cache so Buildroot doesn't hit flaky external servers
+          mkdir -p nocturnal/dl
+          cp -r dl-cache/* nocturnal/dl/
+
           JP_HDR=$(find nocturnal -name "nocturnal_joypad.h" | head -n1)
           POLL_FN=$(grep -oE '[a-zA-Z0-9_]*poll[a-zA-Z0-9_]*\s*\(\s*(void)?\s*\)' "$JP_HDR" | head -n1 | sed 's/(.*//; s/[[:space:]]//g' || true)
 
           PHOBOS_SRC="$PHOBOS_SRC" POLL_FN="$POLL_FN" python3 - <<'PY'
           import os, pathlib, re
 
+          # 1. Keep nocturnal/dl across `make clean` (phobos-all clean phobos-rotate)
+          top_mk = pathlib.Path("nocturnal/Makefile")
+          t_txt = top_mk.read_text()
+          assert "rm -rf bl output/* dl" in t_txt, "Unexpected nocturnal/Makefile clean rule!"
+          top_mk.write_text(t_txt.replace("rm -rf bl output/* dl", "rm -rf bl output/*", 1))
+
+          # 2. Switch zlib site to HTTPS and clear dead internal BR2_PRIMARY_SITE
+          zlib_mk = pathlib.Path("nocturnal/components/zlib/zlib.mk")
+          z_txt = zlib_mk.read_text()
+          if "ZLIB_SITE = http://zlib.net/fossils" in z_txt:
+              zlib_mk.write_text(z_txt.replace("ZLIB_SITE = http://zlib.net/fossils", "ZLIB_SITE = https://zlib.net/fossils", 1))
+
+          for cfg_name in ("phobos-all_defconfig", "phobos-rotate_defconfig"):
+              cfg = pathlib.Path("nocturnal/configs") / cfg_name
+              if cfg.exists():
+                  c_txt = cfg.read_text()
+                  c_txt = c_txt.replace('BR2_PRIMARY_SITE="http://hichip01/dl/"', 'BR2_PRIMARY_SITE=""')
+                  cfg.write_text(c_txt)
+
+          # 3. Fix 1-byte OOB delay read at end of st7789v2_init_gb300 and st7789v2_init_dy14x6
+          lcd_c = pathlib.Path("nocturnal/components/kernel/source/drivers/lcd/display/st7789v2.c")
+          l_txt = lcd_c.read_text()
+          target_end = "\t99, 1, DISPON,\n};"
+          fixed_end = "\t99, 1, DISPON,\n\t0\n};"
+          assert l_txt.count(target_end) >= 1, "st7789v2_init_gb300 end marker not found!"
+          l_txt = l_txt.replace(target_end, fixed_end)
+          lcd_c.write_text(l_txt)
+
+          # 4. Wire LVGL Mini-PC sources into apps-phobos Makefile.src.rtos
           phobos_src = pathlib.Path(os.environ["PHOBOS_SRC"])
           poll_fn = os.environ.get("POLL_FN", "").strip()
           minipc_dir = phobos_src / "phobos" / "minipc"
@@ -62,44 +136,86 @@ jobs:
               "phobos-y += " + " \\\n  ".join(objs) + "\n"
               "phobos-y := $(sort $(phobos-y))\n"
           )
-          mk_txt = mk_txt.replace("obj-y += phobos.o", add_mk + "\nobj-y += phobos.o")
+          assert "obj-y += phobos.o" in mk_txt, "obj-y += phobos.o not found!"
+          mk_txt = mk_txt.replace("obj-y += phobos.o", add_mk + "\nobj-y += phobos.o", 1)
           mk.write_text(mk_txt)
 
+          # 5. Patch main.rtos.c:
+          #    - Replace infinite fileuart poll(-1) deadlock (hangs forever if /cfw/logs/ is missing!)
+          #    - Ensure backlight is enabled even without Phobos.opt
+          #    - Wait on xLoadingInitSemaphore BEFORE show_loading_screen()
+          #    - Call show_loading_screen(false, ...) AFTER frontend_video_init() (block_loading=true calls vTaskSuspend(NULL)!)
+          #    - Replace run_emulator while(1) loop with minipc_os_main()
           main_c = phobos_src / "main.rtos.c"
           m_txt = main_c.read_text()
 
+          assert "extern void frontend_config_load(void);" in m_txt, "frontend_config_load decl not found!"
           if "extern void minipc_os_main(void);" not in m_txt:
               m_txt = m_txt.replace(
                   "extern void frontend_config_load(void);",
-                  "extern void frontend_config_load(void);\nextern void minipc_os_main(void);",
+                  "extern void frontend_config_load(void);\n"
+                  "extern void minipc_os_main(void);\n"
+                  "extern void minipc_boot_log(const char *msg);",
                   1,
               )
 
-          # Пропускаем init_xlog, fake_rtc_init, frontend_config_load и сразу рисуем S0
-          m_txt = m_txt.replace(
-              "init_xlog(LOG_PATH, !fileuart, fileuart);",
-              'show_loading_screen(true, false, 0xFFFF, 0xF800, "S0: BYPASSED INIT"); vTaskDelay(pdMS_TO_TICKS(1500));',
-              1,
+          fu_match = re.search(r"bool\s+fileuart\s*=\s*is_fileuart_enabled\s*\(\s*\)\s*;\s*if\s*\(\s*fileuart\s*\)\s*\{", m_txt)
+          assert fu_match is not None, "fileuart block start not found!"
+          fu_start = fu_match.start()
+          fu_brace = fu_match.end() - 1
+          depth = 0
+          fu_end = None
+          for i in range(fu_brace, len(m_txt)):
+              if m_txt[i] == "{":
+                  depth += 1
+              elif m_txt[i] == "}":
+                  depth -= 1
+                  if depth == 0:
+                      fu_end = i + 1
+                      break
+          assert fu_end is not None and "poll(" in m_txt[fu_start:fu_end], "fileuart poll() block not found!"
+          m_txt = (
+              m_txt[:fu_start]
+              + 'minipc_boot_log("step0: after_module_init");\n'
+              + '    bool fileuart = is_fileuart_enabled();\n'
+              + '    if (fileuart) {\n'
+              + '        int fd = open("/dev/fileuart", O_WRONLY);\n'
+              + '        if (fd >= 0) {\n'
+              + '            struct pollfd pfd = { .fd = fd, .events = POLLOUT };\n'
+              + '            poll(&pfd, 1, 1500);\n'
+              + '            close(fd);\n'
+              + '        }\n'
+              + '    }'
+              + m_txt[fu_end:]
           )
-          m_txt = m_txt.replace("fake_rtc_init();", "/* skip fake_rtc_init */", 1)
-          m_txt = m_txt.replace("frontend_config_load();", "/* skip frontend_config_load */", 1)
 
+          assert "frontend_video_init();" in m_txt, "frontend_video_init() not found!"
           m_txt = m_txt.replace(
               "frontend_video_init();",
               'frontend_video_init();\n'
-              '    show_loading_screen(true, false, 0xFFFF, 0x07E0, "S1: AFTER VIDEO INIT"); vTaskDelay(pdMS_TO_TICKS(1500));',
+              '    backlight_init(brightness_percentage);\n'
+              '    minipc_boot_log("step1: after_video_init");\n'
+              '    xSemaphoreTake(xLoadingInitSemaphore, pdMS_TO_TICKS(3000));\n'
+              '    show_loading_screen(false, false, 0xFFFF, 0xF800, "S0: VIDEO INIT OK");\n'
+              '    vTaskDelay(pdMS_TO_TICKS(1000));',
               1,
           )
 
           m_txt = m_txt.replace("create_dir(SAVE_DIRECTORY);", "/* skip create_dir */")
           m_txt = m_txt.replace("create_dir(SAVESTATE_DIRECTORY);", "/* skip create_dir */")
           m_txt = m_txt.replace("create_dir(SCREENSHOTS_DIRECTORY);", "/* skip create_dir */")
+
+          assert "xSemaphoreTake(xLoadingInitSemaphore, portMAX_DELAY);" in m_txt, "xLoadingInitSemaphore wait not found!"
           m_txt = m_txt.replace(
               "xSemaphoreTake(xLoadingInitSemaphore, portMAX_DELAY);",
-              'show_loading_screen(true, false, 0xFFFF, 0x001F, "S2: ENTERING MINIPC"); vTaskDelay(pdMS_TO_TICKS(1500));',
+              'show_loading_screen(false, false, 0xFFFF, 0x07E0, "S1: PRE-MINIPC OK");\n'
+              '    vTaskDelay(pdMS_TO_TICKS(1000));\n'
+              '    show_loading_screen(false, false, 0xFFFF, 0x001F, "S2: ENTERING MINIPC");\n'
+              '    vTaskDelay(pdMS_TO_TICKS(1000));',
               1,
           )
 
+          replaced_loop = False
           for match in re.finditer(r"while\s*\(\s*1\s*\)\s*\{", m_txt):
               start = match.start()
               brace_start = match.end() - 1
@@ -115,19 +231,28 @@ jobs:
                           break
               if end is not None and "run_emulator" in m_txt[start:end]:
                   m_txt = m_txt[:start] + "minipc_os_main();" + m_txt[end:]
+                  replaced_loop = True
                   break
 
-          assert "S0: BYPASSED INIT" in m_txt, "S0 not injected!"
+          assert replaced_loop, "run_emulator while(1) loop not replaced!"
+          assert "S0: VIDEO INIT OK" in m_txt, "S0 marker missing!"
+          assert 'show_loading_screen(true, false, 0xFFFF' not in m_txt, "Blocking S0/S1/S2 show_loading_screen(true) leaked!"
           assert "minipc_os_main();" in m_txt, "minipc_os_main(); missing!"
           main_c.write_text(m_txt)
-          print("SUCCESS: bypassed init_xlog/rtc/config + S0/S1/S2 beacons!")
+          print("SUCCESS: patched fileuart timeout, st7789v2 OOB, zlib cache, backlight, and S0/S1/S2 beacons!")
           PY
 
       - name: Compile NocturnalRTOS
         run: |
           cd nocturnal
-          chmod +x scripts/ci.sh
-          ./scripts/ci.sh
+          chmod +x scripts/install-dependencies.sh scripts/install-toolchain.sh
+          ./scripts/install-dependencies.sh
+          if [ ! -x /opt/frog-toolchain/mipsel-mti-elf_stable/bin/mipsel-mti-elf-gcc ]; then
+            ./scripts/install-toolchain.sh
+          fi
+          make
+          rm -f nightly.zip
+          find . -maxdepth 1 -name "*.asd" -print0 | xargs -0 zip nightly.zip
 
       - name: Upload Final Firmware (.asd)
         uses: actions/upload-artifact@v4

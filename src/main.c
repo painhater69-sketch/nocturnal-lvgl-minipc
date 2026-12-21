@@ -60,10 +60,7 @@ static void pointer_read_cb(lv_indev_drv_t *drv, lv_indev_data_t *data) {
 void minipc_os_main(void) {
     hal_init();
 #ifdef TARGET_NOCTURNAL_RTOS
-    hal_fs_write_text("/minipc_boot.txt", "step1: lv_init\n", 15);
-#endif
-#ifdef TARGET_NOCTURNAL_RTOS
-    hal_fs_write_text("/minipc_boot.txt", "step1: lv_init\n", 15);
+    minipc_boot_log("step3: lv_init");
 #endif
     lv_init();
 
@@ -100,10 +97,7 @@ void minipc_os_main(void) {
 
     desktop_os_init(grp);
 #ifdef TARGET_NOCTURNAL_RTOS
-    hal_fs_write_text("/minipc_boot.txt", "step2: desktop_ready\n", 21);
-#endif
-#ifdef TARGET_NOCTURNAL_RTOS
-    hal_fs_write_text("/minipc_boot.txt", "step2: desktop_ready\n", 21);
+    minipc_boot_log("step4: desktop_ready");
 #endif
 
     uint32_t last_tick = hal_tick_ms();

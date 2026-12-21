@@ -39,5 +39,6 @@ void     hal_log(const char *fmt, ...);
 int      hal_fs_list(const char *path, hal_dir_entry_t *out, int max_items);
 int      hal_fs_read_text(const char *path, char *buf, int max_len);
 int      hal_fs_write_text(const char *path, const char *buf, int len);
+void     minipc_boot_log(const char *msg);
 
 #endif
