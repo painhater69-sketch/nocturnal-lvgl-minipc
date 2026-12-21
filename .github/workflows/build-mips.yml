@@ -67,21 +67,60 @@ jobs:
 
           main_c = phobos_src / "main.rtos.c"
           m_txt = main_c.read_text()
-          m_txt = m_txt.replace(
-              "extern void frontend_config_load(void);",
-              "extern void frontend_config_load(void);\nextern void minipc_os_main(void);"
-          )
+
+          # Добавляем прототип
+          if "extern void minipc_os_main(void);" not in m_txt:
+              if "extern void frontend_config_load(void);" in m_txt:
+                  m_txt = m_txt.replace(
+                      "extern void frontend_config_load(void);",
+                      "extern void frontend_config_load(void);\nextern void minipc_os_main(void);",
+                      1,
+                  )
+              else:
+                  m_txt = "extern void minipc_os_main(void);\n" + m_txt
+
+          # Убираем ожидание xLoadingInitSemaphore
           m_txt = m_txt.replace(
               "xSemaphoreTake(xLoadingInitSemaphore, portMAX_DELAY);",
               "/* bypass xLoadingInitSemaphore */"
           )
-          m_txt = re.sub(
-              r"while\s*\(1\)\s*\{[^}]*run_emulator[^}]*\}",
-              "minipc_os_main();",
-              m_txt,
-              flags=re.DOTALL
-          )
+
+          # Надёжная замена while (1) { ... run_emulator ... } с подсчётом фигурных скобок
+          patched = False
+          for match in re.finditer(r"while\s*\(\s*1\s*\)\s*\{", m_txt):
+              start = match.start()
+              brace_start = match.end() - 1
+              depth = 0
+              end = None
+              for i in range(brace_start, len(m_txt)):
+                  if m_txt[i] == "{":
+                      depth += 1
+                  elif m_txt[i] == "}":
+                      depth -= 1
+                      if depth == 0:
+                          end = i + 1
+                          break
+              if end is not None and "run_emulator" in m_txt[start:end]:
+                  print("=== REPLACING BLOCK IN main.rtos.c ===")
+                  print(m_txt[start:end])
+                  print("=== END BLOCK ===")
+                  m_txt = m_txt[:start] + "minipc_os_main();" + m_txt[end:]
+                  patched = True
+                  break
+
+          if not patched:
+              # Фоллбек: показываем строки с run_emulator и заменяем сам вызов
+              print("=== FALLBACK: searching run_emulator ===")
+              for idx, line in enumerate(m_txt.splitlines(), 1):
+                  if "run_emulator" in line or "LoadingInit" in line:
+                      print(f"{idx}: {line}")
+              new_txt, n = re.subn(r"run_emulator\s*\([^;]*\)\s*;", "minipc_os_main();", m_txt, count=1)
+              assert n == 1, "FAILED to patch run_emulator in main.rtos.c!"
+              m_txt = new_txt
+
+          assert "minipc_os_main();" in m_txt, "minipc_os_main(); missing after patch!"
           main_c.write_text(m_txt)
+          print("SUCCESS: main.rtos.c patched with minipc_os_main();")
           PY
 
       - name: Compile NocturnalRTOS

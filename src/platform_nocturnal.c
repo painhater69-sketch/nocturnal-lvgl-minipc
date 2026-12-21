@@ -21,11 +21,25 @@
 #endif
 
 static uint16_t s_canvas_fb[SCREEN_W * SCREEN_H] __attribute__((aligned(32)));
+
+static void dbg_fill_and_blit(uint16_t rgb565) {
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+        s_canvas_fb[i] = rgb565;
+    }
+    blit_to_screen(s_canvas_fb, SCREEN_W, SCREEN_H, SCREEN_W * sizeof(uint16_t), false, SCALE_STRETCH, false);
+}
 #endif
 
 void hal_init(void) {
 #ifdef TARGET_NOCTURNAL_RTOS
-    memset(s_canvas_fb, 0, sizeof(s_canvas_fb));
+    /* Цветовой маяк ДО LVGL: RED -> GREEN -> BLUE */
+    dbg_fill_and_blit(0xF800);
+    vTaskDelay(pdMS_TO_TICKS(1500));
+
+    dbg_fill_and_blit(0x07E0);
+    vTaskDelay(pdMS_TO_TICKS(1500));
+
+    dbg_fill_and_blit(0x001F);
 #endif
 }
 
@@ -114,7 +128,6 @@ void hal_log(const char *fmt, ...) {
 static const char *resolve_path(const char *path) {
 #ifdef TARGET_NOCTURNAL_RTOS
     if (!path || strcmp(path, "/") == 0) return SDCARD_DIRECTORY;
-    if (strcmp(path, "/minipc_boot.txt") == 0) return SDCARD_DIRECTORY "/minipc_boot.txt";
     if (strcmp(path, "/minipc_boot.txt") == 0) return SDCARD_DIRECTORY "/minipc_boot.txt";
     return path;
 #else
