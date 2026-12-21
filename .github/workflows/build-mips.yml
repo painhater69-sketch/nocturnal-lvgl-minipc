@@ -1,4 +1,4 @@
-name: Build NocturnalOS LVGL Mini-PC (.asd)
+name: Inspect NocturnalRTOS boot
 
 on:
   push:
@@ -11,11 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Build Dependencies
+      - name: Install Repo
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq genromfs python3-pip repo
-          pip3 install --break-system-packages fdt
+          sudo apt-get install -y -qq repo
 
       - name: Repo Init and Sync
         run: |
@@ -25,106 +24,11 @@ jobs:
           repo init -u https://github.com/Data-Frog-Central/NocturnalRTOS-Manifest -b unstable --depth=1
           repo sync -c --no-tags -j8
 
-      - name: Integrate LVGL Mini-PC into apps-phobos
+      - name: Dump boot sequence and configs
         run: |
-          PHOBOS_SRC="nocturnal/components/applications/apps-phobos/source"
-          MINIPC_DIR="$PHOBOS_SRC/phobos/minipc"
-          mkdir -p "$MINIPC_DIR/lvgl"
-          cp src/main.c src/desktop_os.c src/desktop_os.h src/lv_conf.h src/platform_hal.h src/platform_nocturnal.c "$MINIPC_DIR/"
-          git clone --depth 1 --branch v8.3.11 https://github.com/lvgl/lvgl.git "$MINIPC_DIR/lvgl_tmp"
-          mv "$MINIPC_DIR/lvgl_tmp/src" "$MINIPC_DIR/lvgl/"
-          mv "$MINIPC_DIR/lvgl_tmp/lvgl.h" "$MINIPC_DIR/lvgl/"
-          rm -rf "$MINIPC_DIR/lvgl_tmp"
-
-          JP_HDR=$(find nocturnal -name "nocturnal_joypad.h" | head -n1)
-          POLL_FN=$(grep -oE '[a-zA-Z0-9_]*poll[a-zA-Z0-9_]*\s*\(\s*(void)?\s*\)' "$JP_HDR" | head -n1 | sed 's/(.*//; s/[[:space:]]//g' || true)
-
-          PHOBOS_SRC="$PHOBOS_SRC" POLL_FN="$POLL_FN" python3 - <<'PY'
-          import os, pathlib, re
-
-          phobos_src = pathlib.Path(os.environ["PHOBOS_SRC"])
-          poll_fn = os.environ.get("POLL_FN", "").strip()
-          minipc_dir = phobos_src / "phobos" / "minipc"
-
-          c_files = sorted(minipc_dir.rglob("*.c"))
-          objs = [
-              "phobos/minipc/" + p.relative_to(minipc_dir).with_suffix(".o").as_posix()
-              for p in c_files
-          ]
-
-          mk = phobos_src / "Makefile.src.rtos"
-          mk_txt = mk.read_text()
-          poll_def = f"-DNOCTURNAL_JOYPAD_POLL={poll_fn}" if poll_fn else ""
-          add_mk = (
-              "\n# --- LVGL Mini-PC Integration ---\n"
-              f"cflags-y += -DTARGET_NOCTURNAL_RTOS -DLV_CONF_INCLUDE_SIMPLE "
-              f"-I$(PROJECTOR_DIR)/phobos/minipc -I$(PROJECTOR_DIR)/phobos/minipc/lvgl {poll_def}\n"
-              "phobos-y += " + " \\\n  ".join(objs) + "\n"
-              "phobos-y := $(sort $(phobos-y))\n"
-          )
-          mk_txt = mk_txt.replace("obj-y += phobos.o", add_mk + "\nobj-y += phobos.o")
-          mk.write_text(mk_txt)
-
-          main_c = phobos_src / "main.rtos.c"
-          m_txt = main_c.read_text()
-
-          if "extern void minipc_os_main(void);" not in m_txt:
-              m_txt = m_txt.replace(
-                  "extern void frontend_config_load(void);",
-                  "extern void frontend_config_load(void);\nextern void minipc_os_main(void);",
-                  1,
-              )
-
-          # Логируем точку до и после frontend_video_init()
-          m_txt = m_txt.replace(
-              "frontend_video_init();",
-              'xlog("[MINIPC] BEFORE frontend_video_init\\n"); sync_xlog();\n'
-              '    frontend_video_init();\n'
-              '    xlog("[MINIPC] AFTER frontend_video_init\\n"); sync_xlog();',
-              1,
-          )
-
-          # Убираем create_dir и xSemaphoreTake
-          m_txt = m_txt.replace("create_dir(SAVE_DIRECTORY);", "/* skip create_dir */")
-          m_txt = m_txt.replace("create_dir(SAVESTATE_DIRECTORY);", "/* skip create_dir */")
-          m_txt = m_txt.replace("create_dir(SCREENSHOTS_DIRECTORY);", "/* skip create_dir */")
-          m_txt = m_txt.replace(
-              "xSemaphoreTake(xLoadingInitSemaphore, portMAX_DELAY);",
-              'xlog("[MINIPC] CALLING minipc_os_main\\n"); sync_xlog();',
-              1,
-          )
-
-          # Заменяем while (1) { ... run_emulator ... } с подсчётом скобок
-          for match in re.finditer(r"while\s*\(\s*1\s*\)\s*\{", m_txt):
-              start = match.start()
-              brace_start = match.end() - 1
-              depth = 0
-              end = None
-              for i in range(brace_start, len(m_txt)):
-                  if m_txt[i] == "{":
-                      depth += 1
-                  elif m_txt[i] == "}":
-                      depth -= 1
-                      if depth == 0:
-                          end = i + 1
-                          break
-              if end is not None and "run_emulator" in m_txt[start:end]:
-                  m_txt = m_txt[:start] + "minipc_os_main();" + m_txt[end:]
-                  break
-
-          assert "minipc_os_main();" in m_txt, "minipc_os_main(); missing!"
-          main_c.write_text(m_txt)
-          print("SUCCESS: patched main.rtos.c with xlog beacons + minipc_os_main();")
-          PY
-
-      - name: Compile NocturnalRTOS
-        run: |
-          cd nocturnal
-          chmod +x scripts/ci.sh
-          ./scripts/ci.sh
-
-      - name: Upload Final Firmware (.asd)
-        uses: actions/upload-artifact@v4
-        with:
-          name: NocturnalOS-MiniPC-Final
-          path: nocturnal/nightly.zip
+          echo "=== TOP OF main.rtos.c ==="
+          nl -ba nocturnal/components/applications/apps-phobos/source/main.rtos.c | sed -n '1,120p' | sed 's/^/M|/'
+          echo "=== LOG_PATH ==="
+          grep -rn "define LOG_PATH\|SDCARD_DIRECTORY" nocturnal/components/applications/apps-phobos/source/ | head -n 15 | sed 's/^/L|/'
+          echo "=== GB300 / LCD CONFIGS ==="
+          grep -rni "gb300\|9306\|CONFIG_DRV_LCD" nocturnal/components/applications/apps-phobos/ nocturnal/configs/ 2>/dev/null | head -n 20 | sed 's/^/C|/'
